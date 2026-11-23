@@ -10,7 +10,7 @@
 ```
 ① fetch_library.py 刷新列表    diff 报告里已能看到新增/移除
 ② incremental.py detect       -> step5/diff_report.txt (新增/移除/安装变化/强制重分类)
-③ 新装游戏的 A 状态            询问用户逐款指定, 或按 categories.md 的默认档规则填写
+③ A 状态                      已分类的不动; 新增已下载默认 A02, 未下载留空 (见下)
 ④ incremental.py fetch-info   -> 增量抓元数据 (data/info.json 缓存, 只抓缺的 appid)
 ⑤ 分类新增款                   元数据+名称规则直接分; 拿不准的按 methods-review.md 的
                                子代理协议批量搜索 (prepare 切批 -> 子代理 -> merge)
@@ -36,12 +36,15 @@
 - 产出 `step5/new_rows.csv`（总表同 12 列格式）：新增款 A/B/C/D/E 为空；
   移除款默认保留在总表，apply --prune 才删除（留在收藏集里无害，Steam 自会忽略）。
 
-### A 状态（增量最容易漏的一步）
-- 新装游戏（installed=true）：A 状态是用户个人状态，**必须问用户**（逐款或给默认档），
-  填进 `new_rows.csv` 的 A_status 列再 merge/apply；留空会让"正在玩"等状态收藏集缺人。
-  用户不想逐款指定：按 categories.md 的 A 规则给默认档（如 A04 暂时搁置）并在汇报中列明。
-- 卸载的游戏：apply 自动清空其 A 状态（A 仅限已安装），无需人工处理。
-- 工具软件（E01）：不进 A，apply/merge 会自动清。
+### A 状态（默认不动已分类游戏）
+- **已分类游戏的 A 一律不改**：增量运行不会因为卸载/重装去动它们的 A。只有显式加
+  `--clear-a-on-uninstall`，apply 才会清空已卸载游戏的 A。
+- **新增游戏默认按下载状态给 A**：已下载（installed=true）→ apply 自动填 `A02 计划玩`；
+  未下载 → 留空；工具类（E01）不进 A，不自动填。
+- **用户手动指定的 A 优先**：在 `new_rows.csv`（merge 前）或
+  `step5/preclassification_new.csv`（merge 后、apply 前）里改过的 A，apply 不覆盖。
+- 想给某个新游戏换成"正在玩/长线常驻"：改上述文件的 A_status 后再 apply，
+  或 apply 后用 `incremental.py detect <appid>` 强制重分类。
 
 ### fetch-info
 - `api.steamcmd.net/v1/info/<appid>`，6 并发、4 次退避重试、缓存 `data/info.json` 原子写、
@@ -66,7 +69,8 @@
   `step5/preclassification_new.csv` + `pending_confirmation_new.csv` + `change_report.txt`。
 - `apply [--dry-run] [--prune]`：
   - 备份总表到 `step2/backup/` 后合并：已有行覆盖（强制重分类，A 留空时保留旧 A），其余追加
-  - 同步全部行的 installed 列；变为未安装的行**自动清空 A 状态**
+  - 同步全部行的 installed 列；已分类游戏的 A 不动（`--clear-a-on-uninstall` 才清已卸载款的 A）
+  - 新增且已下载的游戏自动填 A02（用户已指定 A 或工具类除外）
   - 待确认表同步：已确定的移除，新增的追加
   - `--prune` 同时移除已不在库中的行（默认保留仅报告）
   - 已安装但 A 为空的行会逐条列出"需指定 A"——apply 前补齐比写完再返工省事
@@ -78,6 +82,6 @@
 
 - 新增 X 款（其中已安装 Y）、移除 Z 款、安装状态变化 W 款、强制重分类 V 款
 - 新增款分类结果（每款一行：名称 → B/C/D/E，标注依据是元数据还是搜索）
-- A 状态指定情况（用户已指定的 / 建议默认档的 / 需要用户补的）
+- A 状态默认分配情况（新装已下载 → A02；未下载留空；用户已指定的保持不变）
 - 待确认清单；移除款的处理方式（保留/删除）
 - 确认后：apply -> build_collections -> 写前确认 -> write_steam

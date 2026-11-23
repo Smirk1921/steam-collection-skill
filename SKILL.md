@@ -130,7 +130,8 @@ description: 全自动把用户的 Steam 游戏库分类为 Steam 收藏集并�
 1. `python scripts/fetch_library.py` 刷新列表（diff 报告即新增/移除/安装变化）
 2. `python scripts/incremental.py detect [appid ...]` → `step5/diff_report.txt`；
    位置参数可强制重分类指定款（待确认的/用户点名的）
-3. **新装游戏的 A 状态必须问用户**（或按 categories.md 默认档填写）——A 是用户个人状态
+3. **A 状态默认规则**：已分类游戏的 A 一律不动（卸载也不清，除非显式 `--clear-a-on-uninstall`）；
+   新增且已下载的游戏默认 A02 计划玩，未下载留空；用户手动指定的 A 不覆盖；工具类（E01）不进 A
 4. `python scripts/incremental.py fetch-info` 增量抓元数据（缓存续传，含标签 ID→名称映射）
 5. 分类新增款：量少（≤10 款）主会话逐款搜索直接分；量多走 `prepare` → 子代理
    （协议同步骤3）→ `merge`

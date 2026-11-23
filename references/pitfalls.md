@@ -54,8 +54,8 @@
 
 | 问题 | 现象 | 解法 |
 |---|---|---|
-| 新装游戏没有 A 状态 | "正在玩/计划玩"收藏集里找不到新游戏 | A 是用户个人状态，detect 后必须问用户或按 categories.md 默认档填进 new_rows.csv 再 merge/apply；apply 会逐条列出"需指定 A" |
-| A 状态残留在已卸载游戏上 | 未安装游戏出现在状态收藏集 | apply 自动同步 installed 列并清空 installed=false 行的 A；不要手工只改一列 |
+| 新装游戏没有 A 状态 | "计划玩"收藏集里找不到刚下载的游戏 | 默认规则：新增且已下载 → apply 自动填 A02；要"正在玩"等其他状态，merge 前改 new_rows.csv 或 merge 后改 preclassification_new.csv 的 A_status，apply 不覆盖手填值 |
+| 卸载后 A 状态还在 | 未安装游戏仍出现在状态收藏集 | 默认设计如此（不改已分类游戏的 A）；确需清理时 apply 加 `--clear-a-on-uninstall` |
 | 新款查不到元数据 | steamcmd 返回 _missing/无 store_tags（测试款/区域限制） | 按名称 WebSearch 分类；仍定不了 C 的进待确认表，不硬编 |
 | 标签列是数字 ID | steamcmd 的 store_tags 是 id，批次行不可读 | fetch-info 首次自动抓 populartags 生成 data/steam_tags_map.json 并转换；抓不到（需代理）时保留 ID，子代理按名称自行搜索 |
 | 移除的游戏还在收藏集里 | 退款/移除的款仍出现在 Steam 收藏集成员里 | 无害（Steam 忽略不存在的 appid）；要彻底清掉用 `apply --prune` |

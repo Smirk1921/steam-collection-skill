@@ -13,8 +13,11 @@
   python scripts/incremental.py merge
       -> 修复并汇总 step5/results/batch_*.csv
       -> step5/preclassification_new.csv + pending_confirmation_new.csv + change_report.txt
-  python scripts/incremental.py apply [--dry-run] [--prune] [--new 路径]
-      -> 备份后合并进总表; 同步 installed 列并对变为未安装的行清空 A 状态
+  python scripts/incremental.py apply [--dry-run] [--prune] [--clear-a-on-uninstall] [--new 路径]
+      -> 备份后合并进总表; 同步 installed 列
+      A 状态默认规则: 已分类游戏的 A 一律不动; 新增且已下载(installed=true)默认 A02 计划玩,
+      用户手填的 A 不覆盖; 工具类(E01)不进 A
+      --clear-a-on-uninstall 显式清空已卸载游戏的 A (默认保留)
       --prune 移除已不在库中的行 (默认保留仅报告, 留在收藏集里无害)
 """
 import csv, json, os, re, shutil, sys, time
@@ -127,7 +130,8 @@ def cmd_detect():
     if new_ids:
         need_a = [a for a in new_ids if libmap[a].get("installed", "").lower() == "true"]
         if need_a:
-            print("注意: %d 款新装游戏需要用户指定 A 状态 (或按 categories.md 默认档填写)" % len(need_a))
+            print("提示: %d 款新装游戏未指定 A 状态, apply 时默认放 A02 计划玩(已下载);"
+                  " 手动指定的 A 不会被覆盖" % len(need_a))
 
 # ---------------------------------------------------------------- fetch-info
 
@@ -307,7 +311,6 @@ def cmd_merge():
                 o[col] = f[k]
             o["判断依据"] = f["basis"] or o.get("判断依据", "")
             o["查询来源"] = "增量分类"
-            if "E01" in (o.get("E_other") or ""): o["A_status"] = ""
             o["是否确定"] = "是" if (f["certain"] and o["C_types"]) else "否"
         (pre if o.get("是否确定") == "是" else pend).append(o)
     dump(os.path.join(STEP5, "preclassification_new.csv"), pre)
@@ -330,6 +333,7 @@ def cmd_merge():
 
 def cmd_apply():
     dry = "--dry-run" in sys.argv; prune = "--prune" in sys.argv
+    clear_a = "--clear-a-on-uninstall" in sys.argv
     src = arg_val("--new", os.path.join(STEP5, "preclassification_new.csv"))
     if not os.path.exists(src):
         print("ERROR: 缺少", src, "(先跑 merge)"); sys.exit(2)
@@ -338,7 +342,7 @@ def cmd_apply():
     tabmap0 = {r["appid"]: r for r in tab}
     libp = lib_path(); lib = read_csv(libp); libmap = {r["appid"]: r for r in lib}
 
-    inst_upd, cleared_a = [], []
+    inst_upd, cleared_a, kept_a = [], [], []
     if lib:
         for r in tab:
             l = libmap.get(r["appid"])
@@ -347,8 +351,6 @@ def cmd_apply():
             if li and li != (r.get("installed") or "").lower():
                 r["installed"] = li
                 inst_upd.append((r["appid"], r.get("name"), li))
-                if li != "true" and r.get("A_status"):
-                    cleared_a.append((r["appid"], r.get("A_status"))); r["A_status"] = ""
     pruned = [r for r in tab if r["appid"] not in libmap] if (prune and lib) else []
 
     newmap = {r["appid"]: r for r in newrows}
@@ -357,19 +359,37 @@ def cmd_apply():
         if prune and lib and r["appid"] not in libmap: continue
         if r["appid"] in newmap:
             o = dict(newmap[r["appid"]])
-            if not o.get("A_status") and r.get("A_status") and o.get("installed") == "true":
-                o["A_status"] = r["A_status"]     # 新表 A 留空时保留旧表的 A
+            # 重跑幂等: 新结果 A 为空时保留总表已有的 A (已分类的/上次自动分配的都不被清空)
+            if not o.get("A_status") and r.get("A_status"):
+                o["A_status"] = r["A_status"]
             out.append(o); replaced.add(r["appid"])
         else:
             out.append(r)
-    appended = [newmap[a] for a in newmap if a not in replaced and a not in tabmap0]
+    appended, auto_a = [], []
+    for a in newmap:
+        if a in replaced or a in tabmap0: continue
+        o = dict(newmap[a])
+        # 新增游戏: 已下载的默认 A02 计划玩; 用户已指定 A 的不覆盖; 工具类不进 A
+        if not o.get("A_status") and o.get("installed") == "true" \
+                and "E01" not in (o.get("E_other") or ""):
+            o["A_status"] = "A02"
+            auto_a.append((o["appid"], o.get("name")))
+        appended.append(o)
     out += appended
 
-    need_a = [(r["appid"], r.get("name")) for r in appended
-              if r.get("installed") == "true" and not r.get("A_status")]
-    need_a += [(a, n) for a, n, li in inst_upd
-               if li == "true" and not (tabmap0.get(a) or {}).get("A_status")]
-    need_a = sorted(set(need_a))
+    # A 状态统一收口: 默认保留已分类游戏的 A; --clear-a-on-uninstall 才清所有未安装行的 A
+    if clear_a:
+        for r in out:
+            if (r.get("installed") or "").lower() != "true" and r.get("A_status"):
+                cleared_a.append((r["appid"], r["A_status"])); r["A_status"] = ""
+    else:
+        for r in out:
+            if (r.get("installed") or "").lower() != "true" and r.get("A_status"):
+                kept_a.append((r["appid"], r["A_status"]))
+
+    # 默认规则下已自动分配; 剩下的多为工具类(E01)或缺少字段
+    need_a = sorted((r["appid"], r.get("name")) for r in appended
+                    if r.get("installed") == "true" and not r.get("A_status"))
 
     pendp = os.path.join(STEP2, "pending_confirmation.csv")
     pend_old = read_csv(pendp)
@@ -381,12 +401,14 @@ def cmd_apply():
         if prune and lib and r["appid"] not in libmap: continue
         pend_out.append(r); seen.add(r["appid"])
 
-    print("追加 %d | 覆盖重分类 %d | installed 更新 %d | 清空 A %d | 移除 %d | 待确认表 %d -> %d%s" % (
-        len(appended), len(replaced), len(inst_upd), len(cleared_a), len(pruned), len(pend_old), len(pend_out),
-        " [DRY-RUN 未写入]" if dry else ""))
+    print("追加 %d | 覆盖重分类 %d | installed 更新 %d | 新装默认A02 %d | 保留A %d | 清空A %d | 移除 %d | 待确认表 %d -> %d%s" % (
+        len(appended), len(replaced), len(inst_upd), len(auto_a), len(kept_a), len(cleared_a),
+        len(pruned), len(pend_old), len(pend_out), " [DRY-RUN 未写入]" if dry else ""))
     for a, old, new in inst_upd[:10]: print("  installed: %s %s -> %s" % (a, old, new))
-    for a, old in cleared_a[:10]: print("  清空A: %s (原 %s)" % (a, old))
-    for a, n in need_a[:10]: print("  需指定A: %s %s (installed=true 但 A 为空)" % (a, n))
+    for a, n in auto_a[:10]: print("  A02(新装已下载): %s %s" % (a, n))
+    for a, old in kept_a[:10]: print("  保留A(已分类不动): %s (A=%s)" % (a, old))
+    for a, old in cleared_a[:10]: print("  清空A(--clear-a-on-uninstall): %s (原 %s)" % (a, old))
+    for a, n in need_a[:10]: print("  未分配A(工具类?): %s %s" % (a, n))
     if dry:
         print("DRY-RUN: 未写入。去掉 --dry-run 执行; 之后 build_collections.py -> 写前确认 -> write_steam.py")
         return

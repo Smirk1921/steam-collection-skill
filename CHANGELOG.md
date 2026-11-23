@@ -1,5 +1,16 @@
 # 更新日志
 
+## v1.1.3 (2026-11-23)
+
+增量模式的 A 大类（游玩状态）规则调整。
+
+- 默认**不再改动已分类游戏的 A**：卸载/重装只同步 installed 列，A 保持原样；
+  需要清空已卸载游戏的 A 时显式加 `apply --clear-a-on-uninstall`
+- 新增游戏默认按下载状态分配：已下载 → `A02 计划玩`，未下载留空；工具类（E01）不进 A
+- 用户手动指定的 A 优先：merge 前改 `new_rows.csv` 或 merge 后改
+  `step5/preclassification_new.csv` 的 A_status，apply 不覆盖
+- 文档同步：SKILL.md 增量步骤、incremental-guide A 状态章节、pitfalls、README
+
 ## v1.1.2 (2026-11-02)
 
 增量模式实战复盘：修复抓取与分类环节暴露的问题。

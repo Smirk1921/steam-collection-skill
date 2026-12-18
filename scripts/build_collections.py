@@ -47,6 +47,16 @@ def main():
         for c in order:
             if c in (r.get(FIELD[c[0]]) or "").split(";"):
                 members[c].append(int(r["appid"]))
+    # live A 里手工加入、但总表没有的 appid (incremental.py sync-a/apply 写入) -> 并入对应 A 收藏集
+    extras_f = P("step2", "a_extras.json")
+    extras_n = 0
+    if os.path.exists(extras_f):
+        try: extras = json.load(open(extras_f, encoding="utf-8"))
+        except Exception: extras = {}
+        for code, ids in (extras or {}).items():
+            if code in members:
+                for a in ids:
+                    members[code].append(int(a)); extras_n += 1
     ts = int(time.time())
     entries, out_defs, summary = [], [], []
     for c in order:
@@ -67,7 +77,7 @@ def main():
               ensure_ascii=False, indent=1)
     json.dump(out_defs, open(os.path.join(outd, "collection_definitions.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
-    print("收藏集: %d | 游戏表: %d 行" % (len(entries), len(rows)))
+    print("收藏集: %d | 游戏表: %d 行 | live A 附加: %d" % (len(entries), len(rows), extras_n))
     for n, k in summary: print("  %-40s %4d" % (n, k))
     print("下一步: 向用户展示写前确认清单 (见 references/write-guide.md), 确认后运行 write_steam.py")
 

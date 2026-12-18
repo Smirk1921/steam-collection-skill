@@ -1,5 +1,18 @@
 # 更新日志
 
+## v1.1.4 (2026-12-18)
+
+增量模式的 A 大类改为**以 Steam 当前收藏集（live A）为唯一权威**。
+
+- A 大类（正在玩/计划玩/长线常驻/暂时搁置）是用户经常在 Steam 客户端手工调整的，
+  本地总表里的 A 只是上次同步的快照，不能再反过来覆盖 live
+- `incremental.py` 新增 `sync-a [--from 路径]`：读取 Steam 云存储文件里 A01-A04 的当前成员，
+  写回总表；live 里没有的已分类款清空 A；不在总表里的 appid 记入 `step2/a_extras.json`
+- `apply` 内嵌 live A 校准（live 覆盖已有行与新增款的 A；`--no-live-a` 关闭，
+  `--a-from` 指定快照/备份）；新增款 live 里没有时仍按下载状态给 A02
+- `build_collections.py` 会读取 `step2/a_extras.json`，把 live A 的表外 appid 并入对应 A 收藏集
+- 文档同步：SKILL.md 增量步骤、incremental-guide A 状态章节与 apply 要点
+
 ## v1.1.3 (2026-11-23)
 
 增量模式的 A 大类（游玩状态）规则调整。

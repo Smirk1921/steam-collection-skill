@@ -13,10 +13,16 @@
   python scripts/incremental.py merge
       -> 修复并汇总 step5/results/batch_*.csv
       -> step5/preclassification_new.csv + pending_confirmation_new.csv + change_report.txt
+  python scripts/incremental.py sync-a [--from 路径] [--dry-run]
+      -> 读取 Steam 当前收藏集里的 A01-A04 (实际使用中的 A), 把 A 状态同步进总表
+         (A 大类是用户会手工调整的, live 集合才是唯一权威; 表外 appid 记入 step2/a_extras.json)
   python scripts/incremental.py apply [--dry-run] [--prune] [--clear-a-on-uninstall] [--new 路径]
+                                       [--no-live-a] [--a-from 路径]
       -> 备份后合并进总表; 同步 installed 列
-      A 状态默认规则: 已分类游戏的 A 一律不动; 新增且已下载(installed=true)默认 A02 计划玩,
-      用户手填的 A 不覆盖; 工具类(E01)不进 A
+      A 状态规则: 以 live A (Steam 当前收藏集) 为准, 覆盖已有行的 A (用户在 Steam 里手工调过);
+      live 中没有的已分类款视为已移出 A -> 清空; 新增且已下载默认 A02 计划玩 (live 里已有则用 live);
+      未下载留空; 工具类(E01)不进 A
+      --no-live-a 不读 live A; --a-from 指定 live A 快照 JSON (如写入前备份)
       --clear-a-on-uninstall 显式清空已卸载游戏的 A (默认保留)
       --prune 移除已不在库中的行 (默认保留仅报告, 留在收藏集里无害)
 """
@@ -68,6 +74,101 @@ def table_path():
     c = os.path.join(STEP2, "preclassification.csv")
     if os.path.exists(c): return c
     print("ERROR: 找不到 step2/preclassification.csv (先完成一轮步骤2)"); sys.exit(2)
+
+# ---------------------------------------------------------------- live A
+
+def steam_cloud_path():
+    """Steam 收藏集云存储文件路径 (local_config.json 或环境变量), 找不到返回 None。"""
+    c = {}
+    f = os.path.join(BASE, "local_config.json")
+    if os.path.exists(f):
+        try: c = json.load(open(f, encoding="utf-8"))
+        except Exception: c = {}
+    for k, e in (("steamid32", "STEAM_ID32"), ("steamid64", "STEAM_ID64"), ("steam_root", "STEAM_ROOT")):
+        if os.environ.get(e): c[k] = os.environ[e]
+    root = c.get("steam_root") or ""
+    if not root:
+        try:
+            import winreg
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam")
+            root = winreg.QueryValueEx(k, "SteamPath")[0]
+        except Exception: root = ""
+    sid = str(c.get("steamid64") or "")
+    if not sid and c.get("steamid32"):
+        sid = str(76561197960265728 + int(c["steamid32"]))
+    if not (root and sid): return None
+    return os.path.join(root, "userdata", sid, "config", "cloudstorage",
+                        "cloud-storage-namespace-1.json")
+
+def load_live_a(src=None):
+    """读取 Steam 当前收藏集里的 A 大类 (A01..A04)。返回 (dict{appid: code}, 来源路径, 错误或 None)。
+    A 大类是用户会经常手工调整的, live 集合 = 实际使用中的状态, 是 A 的唯一权威;
+    本地总表里的 A 只是上次同步的快照, 不能反过来覆盖 live。"""
+    path = src or steam_cloud_path()
+    if not path or not os.path.exists(path):
+        return None, path, "找不到 Steam 收藏集文件: %s" % path
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except Exception as e:
+        return None, path, "读取失败: %s" % e
+    out = {}
+    for item in data if isinstance(data, list) else []:
+        if not (isinstance(item, list) and len(item) == 2): continue
+        if not str(item[0]).startswith("user-collections."): continue
+        meta = item[1] if isinstance(item[1], dict) else {}
+        try: v = json.loads(meta.get("value") or "{}")
+        except Exception: continue
+        if not isinstance(v, dict): continue
+        m = re.match(r"^(A\d{2})(?!\d)", (v.get("name") or "").strip())
+        if not m: continue
+        for a in v.get("added") or []:
+            out[str(a)] = m.group(1)
+    if not out:
+        return None, path, "文件里没有 A 类收藏集"
+    return out, path, None
+
+def save_a_extras(extras):
+    """live A 里有、但总表里没有的 appid -> step2/a_extras.json (build_collections 会并入 A 收藏集)。"""
+    p = os.path.join(STEP2, "a_extras.json")
+    os.makedirs(STEP2, exist_ok=True)
+    if extras:
+        json.dump(extras, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    elif os.path.exists(p):
+        os.remove(p)
+    return p
+
+def cmd_sync_a():
+    dry = "--dry-run" in sys.argv
+    tabp = table_path(); tab = read_csv(tabp)
+    live, src, err = load_live_a(arg_val("--from"))
+    if live is None:
+        print("ERROR: %s" % err); sys.exit(2)
+    ids = {r["appid"] for r in tab}
+    changed, cleared = [], []
+    for r in tab:
+        w = live.get(r["appid"], "")
+        old = r.get("A_status") or ""
+        if old != w:
+            (changed if w else cleared).append((r["appid"], r.get("name"), old or "-", w or "-"))
+            r["A_status"] = w
+    extras = {}
+    for a, code in live.items():
+        if a not in ids: extras.setdefault(code, []).append(a)
+    print("live A 来源: %s" % src)
+    print("live A 成员 %d | 表内变更 %d (改 A %d, 清空 %d) | 表外附加 %d [%s]" % (
+        len(live), len(changed) + len(cleared), len(changed), len(cleared),
+        sum(len(v) for v in extras.values()),
+        ", ".join("%s:%d" % (k, len(v)) for k, v in sorted(extras.items())) or "-"))
+    for a, n, old, new in (changed + cleared)[:20]:
+        print("  %s  %-28s %s -> %s" % (a, (n or "")[:26], old, new))
+    if dry:
+        print("DRY-RUN: 未写入。"); return
+    if changed or cleared:
+        bak = os.path.join(STEP2, "backup"); os.makedirs(bak, exist_ok=True)
+        shutil.copy2(tabp, os.path.join(bak, "preclassification_%s.csv" % time.strftime("%Y%m%d_%H%M%S")))
+        dump(tabp, tab)
+    ep = save_a_extras(extras)
+    print("已按 live A 同步总表; 表外 appid -> %s" % (ep if extras else "(无)"))
 
 def parse_basis(basis):
     typ = dev = pub = ""
@@ -377,6 +478,29 @@ def cmd_apply():
         appended.append(o)
     out += appended
 
+    # live A 权威 (v1.1.4): A 大类以 Steam 当前实际使用中的收藏集为准 (用户会手工调整)。
+    # 已有行按 live 覆盖/清空; 新增款若已在 live 中同样以 live 为准; 表外 appid 记入 a_extras。
+    live_applied, live_cleared, a_extras, live_src, live_ok = [], [], {}, "", False
+    if "--no-live-a" not in sys.argv:
+        live, live_src, live_err = load_live_a(arg_val("--a-from"))
+        if live is None:
+            print("WARN: 未读取 live A (%s); 沿用总表/默认规则" % live_err)
+        else:
+            live_ok = True
+            appended_ids = {r["appid"] for r in appended}
+            for r in out:
+                w = live.get(r["appid"])
+                if w:
+                    if (r.get("A_status") or "") != w:
+                        live_applied.append((r["appid"], r.get("A_status") or "-", w))
+                    r["A_status"] = w
+                elif r["appid"] not in appended_ids and r.get("A_status"):
+                    live_cleared.append((r["appid"], r["A_status"])); r["A_status"] = ""
+            out_ids = {r["appid"] for r in out}
+            for a, code in live.items():
+                if a not in out_ids: a_extras.setdefault(code, []).append(a)
+            auto_a = [(a, n) for a, n in auto_a if a not in live]
+
     # A 状态统一收口: 默认保留已分类游戏的 A; --clear-a-on-uninstall 才清所有未安装行的 A
     if clear_a:
         for r in out:
@@ -408,6 +532,11 @@ def cmd_apply():
     for a, n in auto_a[:10]: print("  A02(新装已下载): %s %s" % (a, n))
     for a, old in kept_a[:10]: print("  保留A(已分类不动): %s (A=%s)" % (a, old))
     for a, old in cleared_a[:10]: print("  清空A(--clear-a-on-uninstall): %s (原 %s)" % (a, old))
+    print("live A: %s | 校准 %d | live 无而清空 %d | 表外附加 %d%s" % (
+        live_src or "(未读取)", len(live_applied), len(live_cleared),
+        sum(len(v) for v in a_extras.values()), "" if live_ok else " [未读取 live]"))
+    for a, old, new in live_applied[:10]: print("  live A: %s %s -> %s" % (a, old, new))
+    for a, old in live_cleared[:10]: print("  清空A(live 中无): %s (原 %s)" % (a, old))
     for a, n in need_a[:10]: print("  未分配A(工具类?): %s %s" % (a, n))
     if dry:
         print("DRY-RUN: 未写入。去掉 --dry-run 执行; 之后 build_collections.py -> 写前确认 -> write_steam.py")
@@ -416,6 +545,7 @@ def cmd_apply():
     bak = os.path.join(STEP2, "backup"); os.makedirs(bak, exist_ok=True)
     shutil.copy2(tabp, os.path.join(bak, "preclassification_%s.csv" % ts))
     dump(tabp, out)
+    if live_ok: save_a_extras(a_extras)
     if os.path.exists(pendp) or pend_out: dump(pendp, pend_out, COLS + ["待确认原因"])
     print("已回写 %s (总 %d 行, 备份 %s)" % (tabp, len(out), os.path.join(bak, "preclassification_%s.csv" % ts)))
     print("下一步: build_collections.py -> 写前确认 -> write_steam.py")
@@ -423,5 +553,5 @@ def cmd_apply():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     {"detect": cmd_detect, "fetch-info": cmd_fetch_info, "prepare": cmd_prepare,
-     "merge": cmd_merge, "apply": cmd_apply}.get(cmd, lambda: print(
-        "用法: python incremental.py detect|fetch-info|prepare|merge|apply ... (详见文件头注释)"))()
+     "merge": cmd_merge, "sync-a": cmd_sync_a, "apply": cmd_apply}.get(cmd, lambda: print(
+        "用法: python incremental.py detect|fetch-info|prepare|merge|sync-a|apply ... (详见文件头注释)"))()

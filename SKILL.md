@@ -130,14 +130,22 @@ description: 全自动把用户的 Steam 游戏库分类为 Steam 收藏集并�
 1. `python scripts/fetch_library.py` 刷新列表（diff 报告即新增/移除/安装变化）
 2. `python scripts/incremental.py detect [appid ...]` → `step5/diff_report.txt`；
    位置参数可强制重分类指定款（待确认的/用户点名的）
-3. **A 状态默认规则**：已分类游戏的 A 一律不动（卸载也不清，除非显式 `--clear-a-on-uninstall`）；
-   新增且已下载的游戏默认 A02 计划玩，未下载留空；用户手动指定的 A 不覆盖；工具类（E01）不进 A
+3. **A 状态以 Steam 当前收藏集为准（live A，唯一权威）**：A 大类（A01 正在玩 / A02 计划玩 /
+   A03 长线常驻 / A04 暂时搁置）是用户会经常在 Steam 里手工调整的，本地总表里的 A 只是上次同步的
+   快照，**不能反过来覆盖 live**。增量开始先跑
+   `python scripts/incremental.py sync-a` 读取 Steam 云存储文件里 A01-A04 的当前成员并写回总表；
+   `apply` 也会自动按 live A 校准（`--no-live-a` 关闭，`--a-from <快照.json>` 指定来源，如写入前备份）。
+   live A 里有而总表没有的 appid（如家庭共享/试玩）记入 `step2/a_extras.json`，build 时并入对应 A 收藏集。
+   新增且已下载默认 A02 计划玩（live 里已有则以 live 为准）、未下载留空、工具类（E01）不进 A；
+   已分类款卸载不清 A（`--clear-a-on-uninstall` 才清）
 4. `python scripts/incremental.py fetch-info` 增量抓元数据（缓存续传，含标签 ID→名称映射）
 5. 分类新增款：量少（≤10 款）主会话逐款搜索直接分；量多走 `prepare` → 子代理
    （协议同步骤3）→ `merge`
 6. 汇报新增/移除/A 状态/待确认 → 用户确认后 `incremental.py apply [--prune]` 合并总表
-   （自动同步 installed 列、清空已卸载款的 A、备份后写入）
+   （备份后写入；按 live A 校准、同步 installed 列）
 7. 重跑 `build_collections.py` → 写前确认 → `write_steam.py`（与步骤4相同）
+8. 写前再确认一次 live A 没被覆盖：`write_steam.py` 之后的备份应等于用户手工调过的状态；
+   若用户抱怨 A 被还原，用最近一次写入前备份做 `sync-a --from <备份.json>` 后重建重写
 
 ## 通用守则
 

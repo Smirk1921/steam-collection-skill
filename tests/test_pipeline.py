@@ -1,3 +1,5 @@
+import errno
+import html
 import json
 import os
 import subprocess
@@ -46,6 +48,20 @@ def test_sid64_and_conflicting_config(tmp_path, monkeypatch):
     atomic(path, b"{")
     with pytest.raises(Error):
         config()
+
+
+def test_atomic_cross_device_stops_without_fallback(tmp_path, monkeypatch):
+    path = tmp_path / "inventory.csv"
+    path.write_bytes(b"old")
+
+    def fail(*args):
+        raise OSError(errno.EXDEV, "cross-device")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(Error, match="STEAM_COLLECTION_HOME"):
+        atomic(path, b"new")
+    assert path.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_rule_invariants(w):
@@ -114,6 +130,13 @@ def test_vdf_and_profile(w):
         "10": "Portal"
     }
     assert fetcher.parse_games(json.dumps(page)) == {"10": "Portal"}
+    encoded = html.escape(page)
+    assert fetcher.profile("https://steamcommunity.com/id/test/games/", encoded, account) == {
+        "10": "Portal"
+    }
+    other = str(OFFSET + 18)
+    with pytest.raises(Error):
+        fetcher.profile(f"https://steamcommunity.com/profiles/{other}/games/", encoded, other)
     assert fetcher.parse_games("var rgGames = " + json.dumps(data) + ";") == {"10": "Portal"}
     with pytest.raises(Error):
         fetcher.profile("https://steamcommunity.com/id/test/games/", page, str(OFFSET + 18))

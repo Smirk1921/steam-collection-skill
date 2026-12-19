@@ -2,6 +2,7 @@
 
 import base64
 import csv
+import errno
 import hashlib
 import io
 import json
@@ -234,6 +235,13 @@ def atomic(path, data):
     try:
         require(tmp.read_bytes() == data, "临时文件校验失败")
         os.replace(tmp, path)
+    except OSError as e:
+        if e.errno == errno.EXDEV:
+            raise Error(
+                f"{path.parent} 不支持同目录原子替换，已停止。"
+                "若为账号数据目录，请检查目录重定向或将 STEAM_COLLECTION_HOME 指向本地磁盘"
+            ) from None
+        raise
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -297,6 +305,8 @@ def cli(parser, run):
                 not (w.base / ".incomplete.json").exists(),
                 "发现中断的事务，先检查 .incomplete.json",
             )
+            if w.lib.is_file():
+                print("当前库存:", w.lib, "| SHA256:", sha(w.lib.read_bytes()))
             run(w, args)
     except (Error, OSError, csv.Error) as e:
         parser.exit(2, f"ERROR: {e}\n")

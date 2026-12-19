@@ -97,7 +97,7 @@ def profile(url, page, account):
     ids = set(
         re.findall(
             r'(?:g_rgProfileData\s*=\s*\{[^{}]*?"steamid"\s*:\s*|["\x27]OwnedGames["\x27]\s*,\s*)["\x27]?(\d{17})\b',
-            page.replace(r"\"", '"'),
+            html.unescape(page).replace(r"\"", '"'),
         )
     )
     canonical = final.path.rstrip("/") == f"/profiles/{account}/games"

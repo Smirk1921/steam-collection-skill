@@ -6,3 +6,4 @@
 - Steam 账号与路径不符：检查数字 ID、环境变量和配置，确认根目录下有对应 userdata 子目录。写入仅 Windows，非 Windows 可导入并分类。不要以提权或关闭检测代替路径确认。
 - 出现锁文件：先确认没有脚本在运行，核对锁中 PID；有 .incomplete.json 时参照其中的 backup 和 before 恢复所有原文件并比对 SHA-256。before 值为 null 表示此前不存在，把这次新建的文件另行隔离。核对完成再移走中断标记和残留锁。写入 Steam 时的锁在目标文件旁；检查 step4/backup 回执和文件摘要。
 - 缓存请求失败重跑 fetch-info。安装目录不可用时先检查库盘；网页结构变化可改导入完整 CSV，不能把 manifest 当作所有权。
+- 同目录原子替换失败（EXDEV / WinError 17）：不要改用覆盖复制。若账号目录位于重定向或虚拟盘，可将 STEAM_COLLECTION_HOME 指向包外本地绝对路径。已有数据需先确认没有中断事务，完整迁移账号子目录，验证启动时打印的库存路径和 SHA-256，再运行 classify.py validate。若失败的是 Steam 目标目录，停止写入并检查该磁盘，切换账号目录不能解决目标盘问题。

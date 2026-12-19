@@ -1,20 +1,33 @@
-# 凭据与个人配置 - 绝对不要提交!
-scripts/local_config.json
-
-# 浏览器登录会话
-scripts/.browser_profile/
-
-# 运行产物 (含个人游戏库数据)
-step1/
-step2/
-step3/
-step4/
-
-# Python
+# Secrets, private workspaces, personal exports and all browser state
+**/local_config.json
+.env*
+*.pem
+*.key
+*.log
+session_*.txt
+**/browser_profile/
+**/.browser_profile/
+**/step[1-5]/
+**/data/
+**/output/
+**/backup/
+**/history/
+**/input/
+**/state/
+**/results/
+**/batches/
+*.csv
+*.acf
+*.vdf
+cloud-storage-*
+*.zip
+*.tmp
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
-
-# 增量模式产物与缓存
-step5/
-data/
+.pytest_cache/
+.ruff_cache/
+.coverage
+build/
+dist/
+*.egg-info/

@@ -1,74 +1,25 @@
-# 步骤2：分类体系设计（ABCDE 方法论）与预生成
+# 分类规则和表格（v2）
 
-用户可以完全自定义类目；若用户没有现成方案，用本方法论**根据抓到的列表自动生成提案**。
-核心思想：五个维度（A 状态 / B 系列 / C 类型 / D 厂商 / E 其他）互不重叠，一款游戏可同时
-属于 B/C/D 的多个小类，A 互斥，E 处理非游戏内容。
+在包根运行，所有 step 目录相对于命令打印的账号数据根。
 
-## 五维度定义
-
-| 维度 | 含义 | 互斥性 | 谁能进 |
-|---|---|---|---|
-| A 状态 | 用户个人的游玩状态 | **互斥**，仅一个 | 仅 installed=true 的游戏；工具/软件不进 A |
-| B 系列 | 作品系列/IP（如某长跑系列的历代作） | 可多选 | 名称/事实属于该系列 |
-| C 类型 | 玩法类型 | 可多选（建议 2-5 个） | 全部游戏 |
-| D 厂商 | 开发商/发行商 | 可多选 | 全部游戏；涉及几家标几家 |
-| E 其他 | 非游戏内容 | 可多选 | 工具软件/原声带/画集视频等 |
-
-## 预生成流程（按抓到的列表统计，不要凭空造）
-
-1. **A 状态**：询问用户或按游玩时间分布提案。典型四档：正在玩 / 计划玩 / 长线常驻 / 暂时搁置。
-   用户逐款指定或由用户确认 agent 提案；不在分配表中的已安装游戏给默认档并在输出中提示。
-2. **B 系列**：对全部游戏名做前缀/关键词聚类（同一 IP 常有可识别命名模式），再叠加
-   agent 自身对知名系列的常识。**规模 ≥2 款才立类**；只有 1 款的 IP 不立类。
-3. **C 类型**：先列一版通用玩法类型（视觉小说/角色扮演/策略/动作/模拟经营/解谜/恐怖/
-   悬疑推理/开放世界/Roguelike/卡牌/放置/多人合作/休闲/编程/叙事冒险/魂类/工具/软件 …），
-   再按列表统计删掉没有成员的、拆开成员过多的。一款游戏允许多个 C。
-4. **D 厂商**：知名大厂（作品 ≥3 或全球知名）单独成类；其余全部进兜底类"其他/小厂/独立"。
-   用元数据里的 developer/publisher 字段统计频次来选大厂。
-5. **E 其他**：工具软件/音频 OST/视频画集/其他，按元数据 type 字段（application/music/video）。
-6. 与用户确认提案后固化为 `categories.md`（类目定义唯一源头）。
-
-## 编号规范（重要，避免返工）
-
-- 每个大类内小类用两位数字编号：`A01`、`B07`、`C12`、`D42`、`E01`
-- **兜底类（"其他"）编号必须是大类内最大号**且与主编号留出空档（如 D 类主编号到 D64，
-  兜底用 D99）——保证任何排序下兜底类都在最后，且未来插入新类不需要重编号
-- 中间编号保持**连续无空位**；删除类目时要么重编号，要么新类目复用空位
-- 收藏集名称即 `<编码> <大类名>-<小类名>`（如 `C06 模拟经营`），写入 Steam 后用户按名称排序自然分组
-
-## 类目定义文档模板（categories.md）
-
-```markdown
-# 分类类目定义  版本 1.0
-## A 状态（N 类，仅已安装，互斥）
-- A01 状态-正在玩    规则: ...
-## B 系列（N 类，可多选）
-- B01 系列-XXX       关键词: ...
-## C 类型（N 类，可多选 2-5 个）
-- C01 类型-视觉小说  判定: 标签 Visual Novel / 名称模式 ...
-## D 厂商（主编号 N 类 + D99 兜底）
-- D01 厂商-XXX       匹配: developer/publisher 含 ...
-- D99 厂商-其他/小厂/独立/待确认   规则: 未命中任何 D 类时归入
-## E 其他（N 类）
-- E01 其他-工具软件
-## 补充规则
-- 工具软件不进 A 状态；每款游戏 C 至少 1 个，无法确定进待确认表
+```powershell
+python scripts/classify.py init
+# 此时按需求编辑 step2/categories.json
+python scripts/classify.py fetch-info
+python scripts/classify.py run
+python scripts/classify.py validate
 ```
 
-## 预分类执行
+- init 从 [示例](../scripts/categories.example.json) 复制起点，不会覆盖。也可用 --defs 指定 v2 JSON 或旧版数组。**运行时只读取 step2/categories.json**。docs 子命令从它重建 categories.md，不反向读取 Markdown。
+- 与用户讨论提案：偏好完全自定义还是五维？根据同系列前缀、Steam 类型与厂商频次提议 B/D，通常至少 2 款才单列系列；大类过宽应删除弱标签。不要擅自重编号或复用旧编码，否则会改变已有收藏集的含义。
+- version 为整数 2；categories 里 code 是唯一的大写组别加两位数字，name 以编码加空格开头。按编码排序，兜底可用 D99。不需要的可选组可省略，对应 policy 编码留空、数组置空。至少有一个 C。
+- A 互斥。policy.mode=live 允许用户手动清空、保留未安装款和表外 A，增量从当前 Steam 读取。strict 要求每个已安装非工具有且仅有一个 A，未安装留空，不接受表外 A。全量已安装缺省用 default，增量新增已安装用 new_installed。工具识别优先，清 A，C 只保留 tool_types。
+- B 的 keywords/exclude 对规范化标题匹配，拉丁字母数字用边界；中文用有辨识度的多字词。C 的 tags 是核心标签，weak 是候选，只有弱标签不足以确定；genres 将数字流派映射为标签。D 的 vendors 匹配开发/发行商，没命中走 vendor_default。E 由 types（小写内容类型）或 keywords 判定，支持 exclude。
+- overrides 按 appid 给出 set（替换）、add（并入）、remove（最后排除）；A 只允许 set 一个值或清空。evidence 必填，verified 为 true 表示已核对。例：
 
-两种方式（可混合）：
+```json
+{"42":{"add":{"C":["C10"]},"remove":{"C":["C07"]},"verified":true,"evidence":"人工核对玩法，补充解谜标签"}}
+```
 
-**规则式**：为 B/C/D 各写关键词/正则映射（存 `rules.json`：B_keywords、C_patterns、
-D_patterns、tag_to_c），脚本对每款游戏取并集打码。优点快、可重复；缺点 Steam 标签
-泛滥导致虚胖（这正是步骤3存在的意义）。元数据来源见 `methods-review.md`。
-
-**LLM 式**：把列表按 25-50 款一批交给 LLM，附类目定义，输出统一 CSV。
-列格式与最终表一致：`appid,name,installed,A_status,B_series,C_types,D_vendors,E_other,是否确定`。
-
-无论哪种：无法确定 C 的进待确认表（`pending_confirmation.csv`），不留空。
-
-## 产出与汇报
-
-- `categories.md` + `preclassification.csv`（+ 待确认表）
-- 汇报：各类目数量、每个类目 2-3 个代表成员、待确认数量 → **等用户确认类目与预分类**
+- 元数据来源为第三方 api.steamcmd.net 和 Steam 标签接口，会发送待查 appid。成功缓存 30 天，明确缺失 1 小时，请求失败下次重试；--refresh 强制刷新。失败时查看 data/missing.txt。run 可离线使用已有缓存；没有可靠证据的进待确认。run --replace 会重算整表，先 --dry-run，已有表优先增量。
+- step2/preclassification.csv 只含确定行，列：appid,name,installed,A_status,B_series,C_types,D_vendors,E_other,判断依据,标签,查询来源,是否确定。分号分隔代码，空值为空字符串，不用横线。pending_confirmation.csv 仅含否，另有待确认原因。两表 appid 不重叠，合计须覆盖库存。validate 遇到非法数据返回非零；build 还要求待确认为零。

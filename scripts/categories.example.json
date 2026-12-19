@@ -1,0 +1,254 @@
+{
+  "version": 2,
+  "policy": {
+    "mode": "live",
+    "default": "A04",
+    "new_installed": "A02",
+    "tool": "E01",
+    "tool_types": [
+      "C21",
+      "C22"
+    ],
+    "vendor_default": "D99"
+  },
+  "categories": [
+    {
+      "code": "A01",
+      "name": "A01 状态-正在玩"
+    },
+    {
+      "code": "A02",
+      "name": "A02 状态-计划玩"
+    },
+    {
+      "code": "A03",
+      "name": "A03 状态-长线常驻"
+    },
+    {
+      "code": "A04",
+      "name": "A04 状态-暂时搁置"
+    },
+    {
+      "code": "B01",
+      "name": "B01 系列-Half-Life",
+      "keywords": [
+        "Half-Life",
+        "半衰期"
+      ]
+    },
+    {
+      "code": "B02",
+      "name": "B02 系列-Portal",
+      "keywords": [
+        "Portal",
+        "传送门"
+      ],
+      "exclude": [
+        "Portal Knights"
+      ]
+    },
+    {
+      "code": "C01",
+      "name": "C01 类型-视觉小说",
+      "tags": [
+        "Visual Novel"
+      ]
+    },
+    {
+      "code": "C02",
+      "name": "C02 类型-Roguelike",
+      "tags": [
+        "Roguelike",
+        "Roguelite",
+        "Action Roguelike"
+      ]
+    },
+    {
+      "code": "C03",
+      "name": "C03 类型-卡牌",
+      "tags": [
+        "Card Game",
+        "Deckbuilding"
+      ]
+    },
+    {
+      "code": "C04",
+      "name": "C04 类型-模拟经营",
+      "tags": [
+        "Simulation",
+        "Management",
+        "City Builder"
+      ]
+    },
+    {
+      "code": "C05",
+      "name": "C05 类型-策略",
+      "tags": [
+        "Strategy",
+        "Grand Strategy",
+        "RTS"
+      ]
+    },
+    {
+      "code": "C06",
+      "name": "C06 类型-战棋",
+      "tags": [
+        "Turn-Based Tactics",
+        "Tactical RPG"
+      ]
+    },
+    {
+      "code": "C07",
+      "name": "C07 类型-动作",
+      "tags": [
+        "Action",
+        "FPS",
+        "Shooter"
+      ]
+    },
+    {
+      "code": "C08",
+      "name": "C08 类型-开放世界",
+      "tags": [
+        "Open World"
+      ]
+    },
+    {
+      "code": "C09",
+      "name": "C09 类型-角色扮演",
+      "tags": [
+        "RPG",
+        "JRPG",
+        "CRPG",
+        "Action RPG"
+      ]
+    },
+    {
+      "code": "C10",
+      "name": "C10 类型-解谜",
+      "tags": [
+        "Puzzle",
+        "Logic"
+      ]
+    },
+    {
+      "code": "C11",
+      "name": "C11 类型-叙事冒险",
+      "tags": [
+        "Narrative",
+        "Adventure",
+        "Story Rich"
+      ]
+    },
+    {
+      "code": "C12",
+      "name": "C12 类型-多人合作",
+      "tags": [
+        "Co-op",
+        "Online Co-Op",
+        "Local Co-Op"
+      ]
+    },
+    {
+      "code": "C13",
+      "name": "C13 类型-恐怖",
+      "tags": [
+        "Horror",
+        "Survival Horror"
+      ]
+    },
+    {
+      "code": "C14",
+      "name": "C14 类型-悬疑",
+      "tags": [
+        "Mystery",
+        "Detective"
+      ]
+    },
+    {
+      "code": "C15",
+      "name": "C15 类型-休闲",
+      "tags": [
+        "Casual"
+      ]
+    },
+    {
+      "code": "C16",
+      "name": "C16 类型-放置",
+      "tags": [
+        "Idle",
+        "Clicker",
+        "Idler"
+      ]
+    },
+    {
+      "code": "C17",
+      "name": "C17 类型-编程",
+      "tags": [
+        "Programming"
+      ]
+    },
+    {
+      "code": "C21",
+      "name": "C21 类型-工具",
+      "tags": [
+        "Utilities"
+      ]
+    },
+    {
+      "code": "C22",
+      "name": "C22 类型-软件",
+      "tags": [
+        "Software"
+      ]
+    },
+    {
+      "code": "D01",
+      "name": "D01 厂商-Valve",
+      "vendors": [
+        "Valve"
+      ]
+    },
+    {
+      "code": "D99",
+      "name": "D99 厂商-其他"
+    },
+    {
+      "code": "E01",
+      "name": "E01 其他-工具软件",
+      "types": [
+        "application",
+        "tool"
+      ],
+      "keywords": [
+        "OBS Studio",
+        "Wallpaper Engine"
+      ]
+    },
+    {
+      "code": "E02",
+      "name": "E02 其他-音频",
+      "types": [
+        "music"
+      ]
+    },
+    {
+      "code": "E03",
+      "name": "E03 其他-视频",
+      "types": [
+        "video",
+        "episode",
+        "series"
+      ]
+    }
+  ],
+  "genres": {
+    "1": "Action",
+    "2": "Strategy",
+    "3": "RPG",
+    "4": "Casual",
+    "25": "Adventure",
+    "28": "Simulation"
+  },
+  "overrides": {}
+}

@@ -1,152 +1,51 @@
-# Steam 游戏库收藏集分类 · 使用说明
+# Steam 游戏库收藏集分类 · Steam Collection Skill
 
-这是一个交给 AI 助手（agent）执行的任务包：它会自动抓取你的 Steam 游戏列表、
-帮你设计一套收藏集分类、逐款联网核实每个游戏的真实玩法，最后把收藏集写回你的
-Steam 客户端。你只需要回答几个问题、做几次确认。
+把 Steam 游戏库按游玩状态、系列、玩法、厂商、工具等维度整理成收藏集。适合首次整理和只处理新增游戏的增量更新。可以停在 CSV 或写入预览；没有确认计划时不会写入 Steam。
 
----
-
-## 免责声明（发布版请保留本节）
-
-- 本任务包按"现状"提供，仅 MIT 开源（见 LICENSE），与 Valve/Steam 无任何关联，亦未获其认可。
-- 写入收藏集会修改 Steam 客户端的本地云存储文件（`cloud-storage-namespace-1.json`）。
-  这是非官方文件操作：虽然流程内置了双备份与原子写入，仍请理解存在极小的兼容性风险，
-  使用即表示你接受自担风险。Steam 客户端更新可能改变该文件格式，导致流程失效。
-- 自动化访问 Steam 数据请遵守 Steam 服务条款，控制请求频率（脚本已内置限速与退避），
-  不得用于批量爬取他人数据。
-- 凭据（`scripts/local_config.json`）只存本地。**请勿把该文件、你的游戏库数据或
-  截图中的账号信息分享到公开仓库或社区。**
-
----
+**v2 改变了工作目录、复核格式和写入方式。** 已有用户先看 [迁移与排错](references/pitfalls.md)。新手看 [纯文本说明](使用说明-新手版.txt)，AI 助手读 [SKILL.md](SKILL.md)。
 
 ## 快速开始
 
-1. **获取任务包**（任选其一）：
-   - `git clone <仓库地址>` 后进入 `steam-collection-skill/`
-   - 或下载仓库的 zip 并解压
-2. **安装到你的 AI 助手**：按下一节「安装到你的 AI 助手」把技能复制到对应目录
-   （不安装也行——把文件夹放在任意位置，让 AI 阅读里面的 SKILL.md 同样可以跑）
-3. **交给 AI 助手**，例如：
-   - 已按下一节安装：直接说 *"帮我给 Steam 库分类"*（自动触发），
-     或用 *"/steam-collection 帮我给 Steam 库分类"* 显式调用
-   - 未安装：说 *"阅读 steam-collection-skill/SKILL.md，按里面的流程给我的 Steam 库分类"*
-4. 按提示填写 `scripts/local_config.json`（从 `local_config.template.json` 复制），
-   或者在对话里把信息告诉 agent 让它代填。
-5. 剩下的交给 agent。**每个步骤完成后它都会停下来向你汇报并等你确认**，你随时可以
-   提要求、纠错或叫停。
-
-## 安装到你的 AI 助手
-
-本任务包遵循通用 Agent Skills 约定（一个文件夹 + `SKILL.md`），下面四种常见工具都能直接用。
-安装方式相同、只是目录不同：**把 `steam-collection-skill/` 复制过去并重命名为
-`steam-collection`**（必须与 SKILL.md 里声明的 name 一致），然后在对话里描述需求即可，
-例如 *"帮我给 Steam 库分类"*、*"我 Steam 库加了新游戏，增量更新一下收藏集"*。
-下面的命令是 macOS / Linux / Git Bash 写法，Windows 用户用资源管理器手动复制到对应目录也一样。
-
-### 1. OpenAI Codex
-
-```bash
-cp -r steam-collection-skill ~/.codex/skills/steam-collection
-# Windows: C:\Users\<你的用户名>\.codex\skills\steam-collection\
+```powershell
+git clone https://github.com/Smirk1921/steam-collection-skill.git
+cd steam-collection-skill
+python -m pip install -r requirements.txt
+$env:STEAM_ID32 = '替换为你的数字账号ID'
 ```
 
-- 作用范围：用户级（所有项目通用）；放到某个项目的 `.codex/skills/` 下则只对该项目生效
-- 触发：Codex 按技能描述自动加载；也可显式输入 `/use steam-collection`，或在对话里提及 `$steam-collection`
-- 装好后新开一个会话即可生效
+使用 Python 3.11+。也可设置 STEAM_ID64；同时提供时必须指向同一账号。实名、昵称和社区自定义链接不能替代数字 ID。可从 scripts/local_config.template.json 复制非敏感配置到 scripts/local_config.json，或以 STEAM_COLLECTION_CONFIG 指定包外配置文件。环境变量 STEAM_ROOT、STEAM_PROXY、STEAM_ID32、STEAM_ID64、COLLECTION_ID_SALT 优先。
 
-### 2. Claude Code（cc）
+- **交给助手**：让它阅读本目录的 SKILL.md，例如「按这个技能整理我的 Steam 游戏库，先只出分类和差异，不写入」。可将干净发行包以 steam-collection 为目录名放进支持 Agent Skills 的技能目录，例如 Codex 的 ~/.codex/skills/ 或 Claude Code 的 ~/.claude/skills/。dsh、ZCode 也可直接让助手读取本文件夹。不要复制带个人配置的工作目录。
+- **数据位置**：每个命令打印账号目录。Windows 默认 %LOCALAPPDATA%/SteamCollection/<SteamID32>，其他平台默认 XDG_DATA_HOME 或 ~/.local/share 下的 SteamCollection/<SteamID32>。STEAM_COLLECTION_HOME 可指定包外绝对父目录。step1–step5、缓存、历史和备份均在账号目录，不在仓库。
+- **私密游戏详情**：安装 `python -m pip install -r requirements-browser.txt`，使用 fetch_library.py --login 在临时浏览器里手动登录。支持已安装的 Edge、Chrome 或 Playwright Chromium。也可导入 CSV，不需要提供登录信息。可选 Web API key 只从进程变量 STEAM_API_KEY 读取。
+- **平台**：CSV、分类和复核可脱离 Steam 运行。实际写入/恢复只支持 Windows；多账号按 ID32 明确选择。写入守卫不支持强制绕过。
 
-```bash
-cp -r steam-collection-skill ~/.claude/skills/steam-collection
-# Windows: C:\Users\<你的用户名>\.claude\skills\steam-collection\
+## 命令路线
+
+| 阶段 | 操作与说明 |
+|---|---|
+| 1 库存 | [抓取或导入](references/methods-library.md)：`python scripts/fetch_library.py --import-csv "库存.csv"`，或去掉导入参数在线获取。核对总数与移除项。 |
+| 2 分类 | [初始化与规则](references/categories-guide.md)：依次运行 `python scripts/classify.py init`、编辑 step2/categories.json、`fetch-info`、`run`、`validate`。离线跳过 fetch-info，证据不足的条目待确认。 |
+| 3 复核 | [批次协议](references/methods-review.md)：`python scripts/review_tools.py prepare` → 核实并填写 JSON → merge → 审核差异 → apply。 |
+| 4 构建 | `python scripts/build_collections.py` → `python scripts/write_steam.py plan`。核对账号、受影响收藏集、成员变动和备份位置。 |
+| 确认后写入 | [写入与恢复](references/write-guide.md)：退出 Steam，单独执行 `python scripts/write_steam.py apply --confirm <已审核计划的SHA256>`。restore 也只生成计划。 |
+| 日常更新 | [增量](references/incremental-guide.md)：刷新库存并核对后运行 `python scripts/incremental.py detect`；只处理新增、待确认或显式指定的游戏。 |
+
+默认按确定性 ID 管理自己的静态集合，保留收藏夹、隐藏、动态以及其他手建集合。A 状态默认以 Steam 手工调整为准，严格安装模式可选。所有脚本可用 --help；不要将旧版命令拼接到新版流程中。
+
+## 开发验证
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m ruff check scripts tests
+python -m ruff format --check scripts tests
+python -m pytest -q
 ```
 
-- 作用范围：用户级；项目级放该项目的 `.claude/skills/`
-- **注意：Claude Code 只在启动时加载技能，装好后需要重启 Claude Code**；用 `/skills` 可确认技能已出现
-- 触发：按技能描述自动匹配，直接提出需求即可
+离线测试使用模拟库存、临时文件和故障注入；不需要真实游戏库或在线账号。详见 [更新日志](CHANGELOG.md)。
 
-### 3. dsh（DeepSeek Harness）
+## 免责声明
 
-```bash
-cp -r steam-collection-skill ~/.dsh/skills/steam-collection
-# 或者放到 ~/.agents/skills/steam-collection（dsh 与 ZCode 共用这一位置，两家都用只装一份）
-```
-
-- 作用范围：用户级；项目级放 `<项目>/.dsh/skills/` 或 `<项目>/.agents/skills/`
-- dsh 对技能目录是**实时监听**的，复制后无需重启
-- 还没装 dsh：`npm install -g @deepseek-ai/dsh`（需 Node.js ≥ 22.19），
-  运行 `dsh web` 打开网页界面，或 `dsh --profile headless "任务"`
-- 触发：按技能描述自动匹配，直接提出需求即可
-
-### 4. ZCode
-
-```bash
-cp -r steam-collection-skill ~/.agents/skills/steam-collection
-# 或优先级更高的 ZCode 专属位置：
-cp -r steam-collection-skill ~/.zcode/skills/steam-collection
-```
-
-- 作用范围：用户级；项目级放 `<项目>/.zcode/skills/`（优先级最高）
-- 触发：按技能描述自动匹配，也可用 `/steam-collection 帮我给 Steam 库分类` 显式调用
-
-> 小技巧：`~/.agents/skills` 是 dsh 和 ZCode 共同扫描的跨工具位置，两个工具都用的话装一份就够。
-
-## 你需要准备什么
-
-| 项目 | 是否必需 | 说明 |
-|---|---|---|
-| SteamID 或社区主页链接 | 必需其一 | Steam 客户端左上角菜单→账户→账户详情可见；社区链接形如 `steamcommunity.com/id/自定义名` |
-| 本机装有 Steam 客户端 | 写入时必需 | 最后一步要把收藏集写进本机 Steam |
-| Python 3 + requests | 跑脚本必需 | agent 会检查；`--login` 功能另需 `pip install playwright` |
-| 网络代理（可选） | 视地区 | Steam 访问困难时在配置里填代理地址 |
-| 游戏详情隐私为公开 | 可选 | 不公开也能跑（用浏览器登录方式），公开后可用更简单的抓取路径 |
-
-## 四个步骤（你会看到什么）
-
-| 步骤 | agent 做什么 | 需要你做什么 |
-|---|---|---|
-| ① 抓取游戏列表 | 从 Steam 获取你的全部游戏；需要凭据时可能弹出浏览器窗口请你登录 | 看一眼列表数量对不对，确认 |
-| ② 分类体系 + 预分类 | 给你一套收藏集类目提案（你可以自己定，也可以让它按你的库自动设计），然后初步分类 | 确认类目合不合心意、要增删哪些 |
-| ③ 联网逐款复核（推荐） | 派出多个 AI 子代理，逐款搜索核实游戏的真实玩法，修正初步分类的错误 | 选择投入多少时间/预算（影响速度与用量），确认修正报告 |
-| ④ 写入 Steam | 生成收藏集并写回 Steam 客户端 | **完全退出 Steam**；明确回复"确认写入" |
-
-全部完成后启动 Steam，在库左上角的"筛选器"里就能看到你的收藏集。
-
-## 日常加了新游戏？（增量模式）
-
-分类做完一轮之后，买了/领了新游戏不需要重跑全流程，对 agent 说
-*"我 Steam 库里加了几个新游戏，增量更新一下收藏集"* 即可。agent 会：
-
-1. 刷新游戏列表，找出新增/移除/安装状态变化
-2. 只对新增的游戏抓资料、联网分类（已下载的新游戏默认放进"计划玩"；
-   已经分好类的游戏，游玩状态不会被改动）
-3. 向你汇报变化，确认后合并进总表、重新生成收藏集并写入
-
-旧收藏集、已分类的游戏全部原样保留，几分钟就能跑完。
-
-## 常见问题
-
-- **浏览器弹出来让我登录安全吗？** 安全。那是本地 Playwright 驱动的浏览器窗口，
-  你在 Steam 官方页面登录，脚本只提取登录态 Cookie 存到你本机的配置文件里，
-  不上传给任何第三方。
-- **我的账号信息会泄露吗？** 所有凭据只存在 `scripts/local_config.json`（本地），
-  不会写进任何报告或产出文件。这个任务包本身不含任何账号信息，分享给朋友也没有负担。
-  唯一注意：`local_config.json` 含你的登录凭据，**不要把这个文件发给别人**。
-- **已经在别的机器上登录过，Cookie 过期了？** 重新跑一次浏览器登录即可，通常不用重新输密码。
-- **后悔了想还原？** 每次写入前都会自动备份两份。退出 Steam 后把备份文件覆盖回去即可，
-  agent 会告诉你具体路径。
-- **新游戏会打乱原有分类吗？** 不会。增量模式只处理新增/移除的部分，
-  已分类的游戏和收藏集原样保留。
-- **分类不对怎么办？** 单款不对：直接告诉 agent 游戏名和应属分类，改完重新生成写入；
-  整体不满意：回到步骤②调整类目重跑。
-- **游戏库很大/预算有限？** 步骤③可以选择只复核重点游戏（常玩的、分类存疑的），
-  或降低并发数量慢慢跑，agent 会按你的要求安排。
-
-## 给技术用户的备注
-
-- 流程、协议与已知坑点的完整细节在 `references/` 各文档中，SKILL.md 是 agent 的执行入口
-- `scripts/` 下的脚本都可以独立运行（`--help` 风格参数见各文件头部注释）
-- 每个步骤的产出放在独立的 `step1/` `step2/` `step3/` `step4/` 目录，方便检查与回溯
-- 更新已安装的 skill：本仓库是唯一源头，改完后重新同步到技能目录（Windows Git Bash 示例）：
-  `cp -r SKILL.md README.md 使用说明-新手版.txt references scripts ~/.agents/skills/steam-collection/`
-  注意不要复制 `.git`、`__pycache__`，也不要覆盖技能目录里已填好的 `local_config.json`
+- 本任务包按现状提供，采用 [MIT 许可](LICENSE)，与 Valve/Steam 无关联，亦未获其认可。
+- 写入通过非官方方式修改本地 cloud-storage-namespace-1.json。客户端版本和云同步可能影响结果。保留备份，启动后人工核对；恢复会覆盖整个文件。
+- 请遵守 Steam 服务条款，控制访问频率。联网获取元数据会将 appid 发至第三方 api.steamcmd.net；委托联网复核时仅传必要的游戏信息。不要上传个人配置、账号目录、会话或备份。

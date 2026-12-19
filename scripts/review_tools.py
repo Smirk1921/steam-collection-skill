@@ -1,172 +1,180 @@
-# -*- coding: utf-8 -*-
-"""步骤3 工具: 复核批次的切分 / 汇总 / 回写。通用版, 不含任何预置类目。
+"""Content-addressed review batches shared by full and incremental classification."""
 
-用法:
-  python review_tools.py prepare  --table step2/preclassification.csv [--size 25]
-      -> step3/batches/batch_NNN.txt + manifest.json (待确认款优先)
-  python review_tools.py merge    [--table step2/preclassification.csv]
-      -> step3/preclassification_reviewed.csv + pending_reviewed.csv + change_report.txt
-         (自动做结果文件格式校验修复: 竖线分隔/漏空列/值前缀/依据逗号)
-  python review_tools.py apply    [--reviewed step3/preclassification_reviewed.csv] [--dry-run]
-      -> 回写 step2/preclassification.csv (先备份)
-子代理协议见 references/methods-review.md。
-"""
-import csv, json, os, re, shutil, sys, time
+import argparse
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(BASE)
-STEP2 = os.path.join(ROOT, "step2")
-STEP3 = os.path.join(ROOT, "step3")
-COLS = ["appid", "name", "installed", "A_status", "B_series", "C_types", "D_vendors", "E_other",
-        "判断依据", "标签", "查询来源", "是否确定"]
+from core import (
+    COLS,
+    FIELDS,
+    PENDING,
+    atomic,
+    cli,
+    csv_bytes,
+    encode,
+    index,
+    library,
+    read,
+    require,
+    sha,
+    transaction,
+)
+from rules import Rules, compare, extras, save_tables, split, tables
 
-def read_csv(p):
-    if not os.path.exists(p): return []
-    return list(csv.DictReader(open(p, encoding="utf-8-sig")))
 
-def table_path():
-    for a in ("--table", None):
-        if a and a in sys.argv:
-            return sys.argv[sys.argv.index(a) + 1]
-    for cand in (os.path.join(STEP2, "preclassification.csv"), "preclassification.csv"):
-        if os.path.exists(cand): return cand
-    return None
+def batches(items, snapshot, size):
+    require(1 <= size <= 200, "批次大小必须在 1–200 之间")
+    index(items)
+    ordered = sorted(items, key=lambda r: (r["是否确定"] == "是", int(r["appid"])))
+    chunks = {}
+    manifest = {"schema": 2, "source": snapshot, "size": size, "batches": {}}
+    for i in range(0, len(ordered), size):
+        name = f"batch_{i // size + 1:04}"
+        chunk = ordered[i : i + size]
+        data = {"batch": name, "source_sha256": sha(encode(snapshot)), "rows": chunk}
+        digest = sha(encode(data))
+        manifest["batches"][name] = {"appids": [x["appid"] for x in chunk], "sha256": digest}
+        chunks[name] = encode({**data, "batch_sha256": digest})
+    return manifest, chunks
 
-def parse_basis(basis):
-    typ = dev = pub = ""
-    for part in (basis or "").split("|"):
-        part = part.strip()
-        if part.startswith("type="): typ = part[5:].strip()
-        elif part.startswith("dev="): dev = part[4:].strip()
-        elif part.startswith("pub="): pub = part[4:].strip()
-    return typ, dev, pub
 
-def cmd_prepare():
-    table = table_path()
-    rows = read_csv(table)
-    if not rows: print("ERROR: 找不到分类表", table); sys.exit(2)
-    size = 25
-    if "--size" in sys.argv: size = max(5, int(sys.argv[sys.argv.index("--size") + 1]))
-    rows.sort(key=lambda r: (0 if r.get("是否确定") == "否" else 1, int(r["appid"])))
-    bd = os.path.join(STEP3, "batches"); rd = os.path.join(STEP3, "results")
-    os.makedirs(bd, exist_ok=True); os.makedirs(rd, exist_ok=True)
-    done = {f for f in os.listdir(rd) if re.match(r"batch_\d+\.csv$", f)}
-    manifest, n = [], 0
-    for idx, i in enumerate(range(0, len(rows), size), 1):
-        name = "batch_%03d" % idx
-        chunk = rows[i:i + size]
-        lines = []
-        for r in chunk:
-            typ, dev, pub = parse_basis(r.get("判断依据", ""))
-            tags = ";".join((r.get("标签") or "").split(";")[:14])
-            lines.append(" | ".join([r["appid"], r["name"], "installed=" + r["installed"],
-                "A=" + (r.get("A_status") or "-"), "B=" + (r.get("B_series") or "-"),
-                "C=" + (r.get("C_types") or "-"), "D=" + (r.get("D_vendors") or "-"),
-                "E=" + (r.get("E_other") or "-"), "type=" + (typ or "?"),
-                "dev=" + (dev or "?"), "pub=" + (pub or "?"), "标签=" + (tags or "-")]))
-        open(os.path.join(bd, name + ".txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
-        manifest.append({"batch": name, "count": len(chunk), "done": name + ".csv" in done})
-        n += len(chunk)
-    json.dump({"generated": time.strftime("%Y-%m-%d %H:%M:%S"), "total": n, "batch_size": size,
-               "batches": manifest}, open(os.path.join(bd, "manifest.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
-    print("总游戏 %d, 批次 %d (每批 %d), 已完成 %d" % (n, len(manifest), size,
-          sum(1 for b in manifest if b["done"])))
+def prepare(folder, items, snapshot, size):
+    manifest, chunks = batches(items, snapshot, size)
+    run = folder / "runs" / sha(encode(manifest))
+    (run / "results").mkdir(parents=True, exist_ok=True)
+    for name, data in chunks.items():
+        atomic(run / "batches" / (name + ".json"), data)
+    atomic(folder / "manifest.json", encode(manifest))
+    print(f"待处理 {len(items)} | 批次 {len(chunks)} | 本轮目录 {run}")
+    return run
 
-def norm_rows(p):
-    """读取并修复子代理结果文件的常见格式错误 (见 methods-review.md 格式校验一节)。"""
-    out = []
-    for line in open(p, encoding="utf-8-sig").read().strip().splitlines():
-        if not line.strip(): continue
-        if "|" in line:                                        # 竖线分隔(可能末段混入"是否,依据")
-            parts = [x.strip() for x in line.split("|")]
-            if len(parts) == 6 and "," in parts[-1]:
-                parts = parts[:-1] + parts[-1].split(",", 1)
-            if len(parts) >= 7:
-                line = ",".join(parts[:7])
-        row = next(csv.reader([line]))
-        row = [x.strip() for x in row]
-        if len(row) == 6 and row[1:2] and row[1].startswith("C"):   # 漏空 B 列
-            row = row[:1] + [""] + row[1:]
-        elif len(row) == 5 and row[1].startswith("B"):             # 漏 E 列与是否确定
-            row = row[:4] + ["", "是"] + row[4:]
-        if len(row) > 7:                                       # 依据混入英文逗号
-            row = row[:6] + [",".join(row[6:])]
-        if len(row) != 7 or not row[0]:
-            print("  跳过异常行:", line[:80]); continue
-        fixed = []
-        for i, x in enumerate(row[:5]):                        # 剥离值前缀
-            pre = ["", "B=", "C=", "D=", "E="][i]
-            if x.startswith(pre) and pre: x = x[len(pre):]
-            fixed.append("" if x == "-" else x)
-        out.append(fixed + [row[5], row[6]])
+
+def reviewed(row, fix, rules):
+    keys = {"appid", "B", "C", "D", "E", "certain", "evidence", "source"}
+    require(isinstance(fix, dict) and set(fix) == keys, "结果字段不匹配")
+    require(
+        type(fix["certain"]) is bool
+        and all(isinstance(fix[k], str) and fix[k].strip() for k in ("evidence", "source")),
+        "结果需布尔确定性、依据和来源",
+    )
+    out = dict(row)
+    for group in "BCDE":
+        values = fix[group]
+        require(
+            isinstance(values, list) and all(isinstance(c, str) for c in values),
+            "代码必须为字符串数组",
+        )
+        rules.check_codes(values, group)
+        out[FIELDS[group]] = ";".join(values)
+    out.update(
+        {
+            "是否确定": "是" if fix["certain"] else "否",
+            "判断依据": fix["evidence"],
+            "查询来源": fix["source"],
+        }
+    )
+    out.pop("待确认原因", None)
+    if not fix["certain"]:
+        out["待确认原因"] = fix["evidence"]
+    rules.status(out)
+    rules.validate(out)
     return out
 
-def cmd_merge():
-    table = table_path()
-    rows = read_csv(table) + read_csv(os.path.join(STEP2, "pending_confirmation.csv"))
-    if not rows: print("ERROR: 找不到分类表"); sys.exit(2)
-    rd = os.path.join(STEP3, "results")
-    fixes, bad = {}, 0
-    if os.path.isdir(rd):
-        for fn in sorted(f for f in os.listdir(rd) if re.match(r"batch_\d+\.csv$", f)):
-            for row in norm_rows(os.path.join(rd, fn)):
-                a = row[0]
-                if a not in {x["appid"] for x in rows}: bad += 1; continue
-                fixes[a] = {"B_series": row[1], "C_types": row[2], "D_vendors": row[3],
-                            "E_other": row[4], "certain": row[5] == "是", "basis": row[6]}
-    pre, pend, stat = [], [], {"B": 0, "C": 0, "D": 0, "E": 0}
-    examples = []
-    for r in rows:
-        o = dict(r); f = fixes.get(r["appid"])
-        if f:
-            for k, col in (("B", "B_series"), ("C", "C_types"), ("D", "D_vendors"), ("E", "E_other")):
-                if f[col] != (r.get(col) or ""):
-                    stat[k] += 1
-                    if len(examples) < 40:
-                        examples.append("  %s %s | %s: %s -> %s" % (r["appid"], r["name"][:28], col,
-                            (r.get(col) or "-")[:40], f[col][:40] or "-"))
-                o[col] = f[col] or r.get(col, "")
-            o["判断依据"] = f["basis"] or r.get("判断依据", "")
-            o["查询来源"] = "联网复核"
-            if "E01" in o["E_other"]: o["A_status"] = ""
-            o["是否确定"] = "是" if (f["certain"] and o["C_types"]) else "否"
-        (pre if o["是否确定"] == "是" else pend).append(o)
-    os.makedirs(STEP3, exist_ok=True)
-    def dump(path, data, cols):
-        with open(path, "w", encoding="utf-8-sig", newline="") as fp:
-            w = csv.DictWriter(fp, fieldnames=cols); w.writeheader()
-            for r in data: w.writerow({k: r.get(k, "") for k in cols})
-    dump(os.path.join(STEP3, "preclassification_reviewed.csv"), pre, COLS)
-    dump(os.path.join(STEP3, "pending_confirmation_reviewed.csv"), pend, COLS + ["待确认原因"])
-    open(os.path.join(STEP3, "change_report.txt"), "w", encoding="utf-8").write("\n".join(
-        ["联网复核汇总", "时间: %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
-         "总 %d | 复核 %d | 确定 %d | 待确认 %d" % (len(rows), len(fixes), len(pre), len(pend)),
-         "修正: B%d C%d D%d E%d" % (stat["B"], stat["C"], stat["D"], stat["E"]), "", *examples]) + "\n")
-    print("复核 %d/%d | 修正 B%d C%d D%d E%d | 确定 %d 待确认 %d" % (
-        len(fixes), len(rows), stat["B"], stat["C"], stat["D"], stat["E"], len(pre), len(pend)))
-    if bad: print("跳过未知 appid %d 行" % bad)
 
-def cmd_apply():
-    dry = "--dry-run" in sys.argv
-    src = sys.argv[sys.argv.index("--reviewed") + 1] if "--reviewed" in sys.argv \
-        else os.path.join(STEP3, "preclassification_reviewed.csv")
-    if not os.path.exists(src): print("ERROR: 缺少", src); sys.exit(2)
-    dst = os.path.join(STEP2, "preclassification.csv")
-    ts = time.strftime("%Y%m%d_%H%M%S")
-    bak = os.path.join(STEP2, "backup"); os.makedirs(bak, exist_ok=True)
-    if not dry:
-        if os.path.exists(dst): shutil.copy2(dst, os.path.join(bak, "preclassification_%s.csv" % ts))
-        shutil.copy2(src, dst)
-        # 同步重建待确认表
-        pend = os.path.join(STEP3, "pending_confirmation_reviewed.csv")
-        if os.path.exists(pend):
-            shutil.copy2(pend, os.path.join(STEP2, "pending_confirmation.csv"))
-    pre = read_csv(src)
-    print("%s已回写 %s (确定 %d)" % ("[DRY] " if dry else "", dst, len(pre)))
-    print("下一步: build_collections.py -> 写前确认 -> write_steam.py")
+def merged(folder, items, snapshot, rules, partial):
+    current = read(folder / "manifest.json")
+    manifest, chunks = batches(items, snapshot, current["size"])
+    require(manifest == current, "复核输入、账号或规则已变，重新 prepare")
+    run = folder / "runs" / sha(encode(manifest))
+    paths = {p.name: p for p in (run / "results").iterdir()}
+    require(paths.keys() <= {name + ".json" for name in chunks}, "存在非本轮结果文件")
+    source = index(items)
+    fixes = {}
+    missing = []
+    report = []
+    for name, meta in manifest["batches"].items():
+        require((run / "batches" / (name + ".json")).read_bytes() == chunks[name], "批次内容已变化")
+        path = paths.get(name + ".json")
+        if not path:
+            missing.extend(meta["appids"])
+            continue
+        data = read(path)
+        require(
+            set(data) == {"batch_sha256", "rows"}
+            and data["batch_sha256"] == meta["sha256"]
+            and isinstance(data["rows"], list),
+            f"{name}: 结果未绑定批次或格式错误",
+        )
+        ids = set(meta["appids"])
+        for fix in data["rows"]:
+            a = fix["appid"]
+            require(a in ids and a not in fixes, f"{name}: 错批或重复 appid")
+            fixes[a] = reviewed(source[a], fix, rules)
+            changed = [
+                f"{k}: {source[a][k]} → {fixes[a][k]}"
+                for k in [*FIELDS.values(), "是否确定"]
+                if source[a][k] != fixes[a][k]
+            ]
+            if changed:
+                report.append(f"{a} " + ", ".join(changed))
+        require(ids <= fixes.keys(), f"{name}: 批内结果不完整")
+    require(
+        not missing or partial,
+        f"缺少 {len(missing)} 款的复核结果；确认允许整批缺失才加 --allow-partial",
+    )
+    out = [fixes.get(a, r) for a, r in source.items()]
+    pre, pend = split(out)
+    stats = f"已复核 {len(fixes)}/{len(items)} | 变化 {len(report)} | 待确认 {len(pend)}"
+    print(stats)
+    report = [stats, "未复核 appid（保留输入）: " + " ".join(missing), *report]
+    files = {
+        folder / "confirmed.csv": csv_bytes(pre, COLS),
+        folder / "pending.csv": csv_bytes(pend, PENDING),
+        folder / "change_report.txt": ("\n".join(report) + "\n").encode(),
+    }
+    files[folder / "merge.json"] = encode(
+        {
+            "manifest": sha(encode(manifest)),
+            "missing": missing,
+            "output": {p.name: sha(buf) for p, buf in files.items()},
+        }
+    )
+    return out, files
+
+
+def process(w, args, folder, items, snapshot, rules):
+    if args.cmd == "prepare":
+        prepare(folder, items, snapshot, args.size)
+        return
+    out, files = merged(folder, items, snapshot, rules, args.allow_partial)
+    if args.cmd == "merge":
+        transaction(w.base, files)
+        return
+    require(
+        all(path.read_bytes() == data for path, data in files.items()),
+        "结果或汇总已变，请重新 merge 并审核",
+    )
+    return out
+
+
+def add_commands(sub):
+    sub.add_parser("prepare", allow_abbrev=False).add_argument("--size", type=int, default=25)
+    sub.add_parser("merge", allow_abbrev=False).add_argument("--allow-partial", action="store_true")
+    apply = sub.add_parser("apply", allow_abbrev=False)
+    apply.add_argument("--allow-partial", action="store_true")
+    apply.add_argument("--dry-run", action="store_true")
+    return apply
+
+
+def run(w, args):
+    snap = w.snapshot()
+    rules = Rules(read(w.rules))
+    items = tables(w, rules)
+    compare(items, library(w))
+    result = process(w, args, w.three, items, snap, rules)
+    if result is not None:
+        save_tables(w, rules, result, extras(w, rules, items), snap, args.dry_run)
+
 
 if __name__ == "__main__":
-    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"prepare": cmd_prepare, "merge": cmd_merge, "apply": cmd_apply}.get(cmd,
-        lambda: print("用法: python review_tools.py prepare|merge|apply ..."))()
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_commands(parser.add_subparsers(dest="cmd", required=True))
+    cli(parser, run)

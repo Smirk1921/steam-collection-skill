@@ -1,72 +1,8 @@
-# 步骤4：收藏集生成与写入 Steam
+# 写入与恢复（仅 Windows）
 
-## 写入目标
-
-新版 Steam 客户端把用户自建收藏集存在**本地云存储文件**中：
-
-```
-<steam_root>/userdata/<steamid32>/config/cloudstorage/cloud-storage-namespace-1.json
-```
-
-steamid32 与 steamid64 的换算：`steamid64 = 76561197960265728 + steamid32`。
-steam_root 默认 `C:\Program Files (x86)\Steam`，以注册表 `HKCU\Software\Valve\Steam\SteamPath` 为准。
-
-## steam_collections.json 格式
-
-目标文件是一个 JSON **数组**，每个元素为 `[key, meta]` 二元组。收藏集条目：
-
-```json
-[
-  ["user-collections.<cid>", {
-    "key": "user-collections.<cid>",
-    "timestamp": 1700000000,
-    "value": "{\"id\":\"<cid>\",\"name\":\"C06 模拟经营\",\"added\":[220,400,570],\"removed\":[]}",
-    "version": "2658",
-    "conflictResolutionMethod": "custom",
-    "strMethodId": "union-collections"
-  }]
-]
-```
-
-- `<cid>` 生成方式：`base64( sha1( "<盐>:" + 类目编码 ).digest()[:9] )`，盐用用户自定义字符串
-  （每个用户固定一个即可；同一盐+编码生成的 id 稳定，重复写入不会产生重复收藏集）
-- `added` 是该收藏集成员 appid 的**整数**数组，升序去重
-- `value` 是**字符串化的 JSON**（不是嵌套对象），注意转义
-- 文件里除收藏集外还有其他条目（截图/设置等），写入时**只增删 `user-collections.*` 前缀的 key**，
-  其余原样保留
-
-## 写入协议（write_steam.py 实现）
-
-```
-1. Steam 运行守卫: PowerShell Get-Process steam,steamwebhelper,steamservice + 注册表
-   ActiveUser + tasklist 三重交叉检测; 运行中或无法判定 -> REFUSE (用户可 --force 但必须先警告)
-2. 校验目标文件存在且为 JSON 数组
-3. 移除全部旧 "user-collections.*" 条目 -> 合并新条目 -> 校验 key 无重复
-4. 序列化(ensure_ascii=False, 紧凑分隔符) -> 再 json.loads 校验合法性
-5. --dry-run 到此为止
-6. 双备份: 项目 backup/ 一份 + 目标文件同级 <原名>_backup_<时间戳>.json 一份
-7. 写临时文件 -> 再校验 -> os.replace 原子替换
-8. 记录 state/last_write.json
-```
-
-## 写前确认清单（向用户展示，必须全部得到肯定答复）
-
-1. 将移除旧收藏集 **N** 个、写入新收藏集 **M** 个、文件其余条目原样保留
-2. 备份位置（两个路径）
-3. Steam 已完全退出（含托盘 steamwebhelper/steamservice）
-4. 用户明确回复"写入/确认"后才执行
-
-## 写入后
-
-- 提示用户启动 Steam，在库左上"筛选器"中查看收藏集是否出现（首次同步可能要等几分钟或重启一次）
-- 告知回滚方法：退出 Steam → 用备份 JSON 覆盖回目标文件 → 启动 Steam
-- 生成历史快照（分类表 + 收藏集 + 规则）便于日后追溯
-
-## 常见失败
-
-| 现象 | 处理 |
-|---|---|
-| REFUSE: Steam 正在运行 | 托盘彻底退出再试；确认已退出可 --force |
-| REFUSE: 找不到目标文件 | steamid32 或 steam_root 配错；确认 userdata 下实际目录名 |
-| Steam 启动后收藏集没出现 | 等云同步/重启 Steam；检查写入的 JSON 是否合法（key 重复会导致客户端忽略） |
-| 收藏集体量过大难管理 | 类目设计阶段控制大类数量；兜底类成员过多时增拆细分厂商标识 |
+1. 用户确认分类后运行 `python scripts/build_collections.py`。step4 内保存生成内容、类目定义和输入指纹。默认集合 ID 由版本化命名空间、账号及编码确定；旧版迁移须指定原有 collection_id_salt 才复用旧 ID。
+2. `python scripts/write_steam.py --dry-run` 只预览；`python scripts/write_steam.py plan` 保存 step4/plans/<SHA256>.json。目标为 Steam 根下 userdata/<SteamID32>/config/cloudstorage/cloud-storage-namespace-1.json。检查实际账号、路径、成员增删、表外成员、保留的已移除项和双备份位置。确认用户接受所有差异，不要求用户在聊天中粘贴原始文件。
+3. 默认只更新当前定义对应的确定性 ID；空集合会移除该托管条目，规则中已删除的编码不再托管。其他手工/动态集合、favorite、hidden、未知键和删除记录保留。命中动态或已删除 ID 的冲突须先人工解决。若原 ID 已删除且出现唯一同全名的静态 uc- 替代项，sync-a 可读取该项；写入默认拒绝。核实替代关系后可用 plan --adopt-replacements 明确接管，保留原删除记录和替代 ID。向用户展示接管清单，读取计划 changes[].add/remove 并按库存关联名称后再确认。live A 冲突先做 sync-a；有意重置 A 须额外授权后用 plan --replace-a 出新计划。
+4. **用户明确同意该计划后**，请用户完全退出 Steam，再执行 `python scripts/write_steam.py apply --confirm <完整摘要>`。不要自动衔接。进程/注册表显示正在运行或进程检测不全就停止。摘要固定计划内容，不验证用户身份。输入、构建或目标变化后必须重新审阅。
+5. 写入使用唯一 ID，step4/backup/<ID>/ 和 Steam 原文件旁各有原始备份，保留回执和计划。临时文件同步落盘，再原子替换并回读。若文件被其他进程改动，不强行覆盖。成功后请用户重新启动客户端核对，不承诺云同步结果。
+6. 恢复：`python scripts/write_steam.py restore <备份ID>` 只生成恢复计划。先核对账号、备份及其他设置的变化。明确告知恢复会覆盖**整个**命名空间，包括备份之后的非收藏集修改。另行等待确认、退出 Steam，再用新的计划摘要执行 apply。恢复也会产生新备份。
